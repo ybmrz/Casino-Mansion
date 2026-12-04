@@ -39,7 +39,10 @@ Stoppen: `docker compose down` (mit `-v` werden auch die Datenbanken gelöscht).
 ## Autoren
 
 - Muhammad Reza Aulia Rahman
+- Ingrid Koutcherova
 - 
 
 ## Lizenz
 
+Dieses Projekt steht unter der Lizenz
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.de).
