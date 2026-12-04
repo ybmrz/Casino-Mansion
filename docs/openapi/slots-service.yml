@@ -1,31 +1,234 @@
 openapi: 3.1.0
 info:
   title: Casino-Mansion Slots Service API
-  version: 0.0.1
+  version: 0.1.0
   description: >
-    API-Basis des Slots-Services. Es sind noch keine REST-Controller implementiert.
-    Die Datei wird bei der Implementierung um konkrete Pfade erweitert.
+    Vertrag des Slots-Services (Entwurf zum Abstimmen im Team).
+    Jede Spielrunde wird innerhalb eines einzigen POST /play abgeschlossen.
+    Der Service nutzt den Banking-Service zur User-Verifizierung und für Buchungen
+    (Einsatz negativ, Gewinn positiv, invoicingParty = "slots").
+    Perspektive: User-Statistiken aus Sicht des Spielers, Spiel-Statistiken aus Sicht des Casinos.
 servers:
   - url: http://localhost:8081/casino/slots/api
     description: Lokale Docker-Compose-Umgebung
 tags:
-  - name: Slots
-    description: Geplanter Bereich für Slot-Spiele
-paths: {}
+  - name: Play
+  - name: Info
+  - name: Games
+  - name: Stats
+paths:
+  /play:
+    post:
+      tags: [Play]
+      summary: Eine Runde spielen (Einsatz abbuchen, auswerten, Gewinn gutschreiben)
+      operationId: play
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlayRequest' }
+      responses:
+        '200':
+          description: Runde abgeschlossen
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GameView' }
+        '400':
+          description: >
+            Ungültiger Einsatz (<= 0, mehr als 2 Nachkommastellen) oder zu wenig Guthaben
+            (code = INSUFFICIENT_FUNDS).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404':
+          description: User existiert nicht
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503':
+          description: Banking-Service nicht erreichbar (es wird kein Spiel gespeichert)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /info/rules:
+    get:
+      tags: [Info]
+      summary: Spielregeln
+      operationId: getRules
+      responses:
+        '200':
+          description: Spielregeln als Text
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RulesView' }
+  /info/chances:
+    get:
+      tags: [Info]
+      summary: Gewinnwahrscheinlichkeit, Auszahlungsquote, Erwartungswert, House Edge
+      operationId: getChances
+      responses:
+        '200':
+          description: Kennzahlen des Spiels
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChancesView' }
+  /games:
+    get:
+      tags: [Games]
+      summary: Alle gespielten Spiele
+      operationId: listGames
+      responses:
+        '200':
+          description: Liste (kann leer sein)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/GameView' }
+  /games/user/{userId}:
+    get:
+      tags: [Games]
+      summary: Alle Spiele eines Users
+      operationId: listGamesByUser
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: Liste (kann leer sein)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/GameView' }
+  /game/{gameId}:
+    parameters:
+      - $ref: '#/components/parameters/GameId'
+    get:
+      tags: [Games]
+      summary: Ein Spiel lesen
+      operationId: getGame
+      responses:
+        '200':
+          description: Spiel gefunden
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GameView' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Games]
+      summary: Ein Spiel löschen (nur den Eintrag im Slots-Service; keine Rückbuchung)
+      operationId: deleteGame
+      responses:
+        '200':
+          description: Spiel gelöscht (Antwort enthält das gelöschte Spiel)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GameView' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /stats:
+    get:
+      tags: [Stats]
+      summary: Statistik über alle Spiele (Sicht des Casinos)
+      operationId: getGameStats
+      responses:
+        '200':
+          description: Statistik
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GameStatsView' }
+  /stats/user/{userId}:
+    get:
+      tags: [Stats]
+      summary: Statistik eines Users (Sicht des Spielers)
+      operationId: getUserStats
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: Statistik
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserStatsView' }
+        '404': { $ref: '#/components/responses/NotFound' }
 components:
+  parameters:
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    GameId:
+      name: gameId
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+  responses:
+    NotFound:
+      description: Ressource nicht gefunden
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
   schemas:
+    PlayRequest:
+      type: object
+      required: [userId, bet]
+      properties:
+        userId: { type: integer, format: int64 }
+        bet:
+          type: number
+          description: Einsatz, größer als 0, höchstens 2 Nachkommastellen
+          examples: [10.00]
+    GameView:
+      type: object
+      description: Eine Spielrunde (Sicht des Spielers)
+      properties:
+        gameId:     { type: integer, format: int64 }
+        userId:     { type: integer, format: int64 }
+        bet:        { type: number, description: Wetteinsatz }
+        multiplier: { type: number, description: Gewinnmultiplikator (0 bei Verlust) }
+        payout:     { type: number, description: Auszahlungssumme inklusive Einsatz (0 bei Verlust) }
+        state:      { type: string, enum: [WON, LOST], description: Spielstand }
+    RulesView:
+      type: object
+      properties:
+        rules: { type: string }
+    ChancesView:
+      type: object
+      description: Werte müssen mit der mathematischen Herleitung in der Doku übereinstimmen.
+      properties:
+        winProbability: { type: number, description: "Ziel: ca. 0,5" }
+        winMultiplier:  { type: number }
+        expectedReturn: { type: number, description: Erwartete Auszahlung je 1 Einsatz }
+        houseEdge:      { type: number, description: "Ziel: ca. 0,005 (0,5 %)" }
+    UserStatsView:
+      type: object
+      description: Sicht des Spielers (Gewinne positiv für den Spieler)
+      properties:
+        userId:      { type: integer, format: int64 }
+        rounds:      { type: integer }
+        wins:        { type: integer }
+        losses:      { type: integer }
+        winSum:      { type: number, description: Summe der Gewinne (Auszahlungen) }
+        lossSum:     { type: number, description: Summe der verlorenen Einsätze }
+        netProfit:   { type: number, description: winSum - Summe aller Einsätze; negativ = Verlust }
+    GameStatsView:
+      type: object
+      description: Sicht des Casinos (Gewinne und Verluste aus Sicht des Hauses)
+      properties:
+        players:   { type: integer }
+        rounds:    { type: integer }
+        wins:      { type: integer, description: Runden, die der Spieler gewonnen hat }
+        losses:    { type: integer, description: Runden, die der Spieler verloren hat }
+        winSum:    { type: number, description: Summe aller Auszahlungen des Casinos }
+        lossSum:   { type: number, description: Summe der vom Casino eingenommenen verlorenen Einsätze }
+        netProfit: { type: number, description: Casino-Gewinn = alle Einsätze - alle Auszahlungen }
     Problem:
       type: object
-      description: Empfohlenes Fehlerformat; noch nicht durch einen Exception-Handler implementiert.
+      description: RFC 7807 (Spring ProblemDetail), ergänzt um einen optionalen maschinenlesbaren Code.
       properties:
-        type:
-          type: string
-          format: uri
-        title:
-          type: string
-        status:
-          type: integer
-        detail:
-          type: string
-        instance:
-          type: string
+        type:     { type: string, format: uri }
+        title:    { type: string }
+        status:   { type: integer }
+        detail:   { type: string }
+        instance: { type: string }
+        code:     { type: string, description: "Optional, z. B. INSUFFICIENT_FUNDS" }
