@@ -1,7 +1,8 @@
 # Casino-Mansion API-Dokumentation
 
 Diese Dokumentation beschreibt den aktuellen Projektstand. Sie unterscheidet klar zwischen
-implementierten Funktionen und geplanten, noch nicht verfügbaren REST-Endpunkten.
+implementierten Funktionen und dem vereinbarten API-Vertrag (Entwurf), dessen Endpunkte noch
+nicht alle implementiert sind.
 
 ## Überblick
 
@@ -18,6 +19,7 @@ Die Ports und Basis-Pfade sind in `docker-compose.yml` beziehungsweise in den je
 - Beide Spring-Boot-Anwendungen sind konfiguriert und starten einen Webserver.
 - Die PostgreSQL-Datenbanken werden getrennt provisioniert.
 - Noch sind keine REST-Controller implementiert.
+- Der API-Vertrag beider Services ist als OpenAPI-Entwurf beschrieben (siehe unten).
 - `springdoc-openapi` ist in beiden Services eingebunden.
 - Swagger UI ist unter `/swagger-ui.html` erreichbar.
 - Die OpenAPI-Basis wird typischerweise unter `/v3/api-docs` bereitgestellt.
@@ -34,6 +36,8 @@ Die Ports und Basis-Pfade sind in `docker-compose.yml` beziehungsweise in den je
 - Zeichen werden UTF-8-kodiert übertragen.
 - Datumswerte sollen nach ISO 8601 dargestellt werden.
 - Inhalte werden mit `Content-Type: application/json` gesendet und empfangen.
+- Geldbeträge sind Dezimalzahlen mit höchstens 2 Nachkommastellen. Ein Einsatz ist ein
+  negativer Betrag, ein Gewinn ein positiver Betrag.
 
 ### HTTP-Statuscodes
 
@@ -42,26 +46,32 @@ Die Ports und Basis-Pfade sind in `docker-compose.yml` beziehungsweise in den je
 | `200 OK` | Operation erfolgreich ausgeführt |
 | `201 Created` | Neue Ressource erstellt |
 | `204 No Content` | Operation erfolgreich, ohne Response-Body |
-| `400 Bad Request` | Request ungültig oder Pflichtdaten fehlen |
+| `400 Bad Request` | Request ungültig, Pflichtdaten fehlen oder Guthaben reicht nicht aus |
 | `404 Not Found` | Angeforderte Ressource existiert nicht |
 | `409 Conflict` | Operation kollidiert mit dem bestehenden Zustand |
 | `422 Unprocessable Entity` | Daten sind fachlich nicht verarbeitbar |
 | `500 Internal Server Error` | Unerwarteter interner Fehler |
+| `503 Service Unavailable` | Der Banking-Service ist für den Slots-Service nicht erreichbar |
+
+Im aktuellen API-Vertrag werden `200`, `201`, `400`, `404` und `503` verwendet.
 
 ### Fehlerformat
 
-Ein projektweiter Fehlervertrag ist noch nicht implementiert. Für neue Controller wird
-RFC 7807 `application/problem+json` empfohlen:
+Fehler werden als RFC 7807 `application/problem+json` geliefert (in Spring Boot
+`ProblemDetail`). Zusätzlich gibt es ein optionales Feld `code` für maschinenlesbare Fehler:
 
 ```json
 {
-  "type": "https://example.org/problems/validation-error",
+  "type": "about:blank",
   "title": "Bad Request",
   "status": 400,
-  "detail": "Beschreibung des konkreten Fehlers",
-  "instance": "/casino/bank/api/..."
+  "detail": "Kontostand von User 1 reicht nicht aus",
+  "instance": "/casino/bank/api/transaction/user/1",
+  "code": "INSUFFICIENT_FUNDS"
 }
 ```
+
+Dieses Format ist noch nicht in allen Controllern implementiert.
 
 ### Authentifizierung
 
@@ -80,27 +90,44 @@ Das JPA-Modell `de.htwberlin.casino.banking.model.user.User` enthält folgende F
 | `firstName` | String | Nicht `null`, nicht leer und maximal 50 Zeichen |
 | `lastName` | String | Nicht `null`, nicht leer und maximal 50 Zeichen |
 
-Beispiel einer möglichen JSON-Darstellung:
+In der REST-API heißt die ID des Users `userId`:
 
 ```json
 {
-  "id": 1,
+  "userId": 1,
   "firstName": "Max",
   "lastName": "Mustermann"
 }
 ```
 
-Diese Darstellung entspricht noch keinem implementierten REST-Endpunkt.
+Dieser Endpunkt ist noch nicht implementiert.
 
-## Geplante API-Bereiche
+## API-Vertrag
 
-- **Banking / Nutzer:** Nutzer erstellen, lesen, aktualisieren und löschen.
-- **Banking / Transaktionen:** Kontobewegungen und Transaktionshistorie.
-- **Slots:** Spiele starten und Ergebnisse verarbeiten oder abrufen.
+Die Endpunkte, Request-/Response-Formate und Fehlerfälle beider Services sind als
+OpenAPI-Spezifikation festgelegt (Entwurf, Stand: Abstimmung im Team):
 
-Vor der Implementierung müssen Pfade, HTTP-Methoden, Request-Felder und fachliche Regeln
-gemeinsam festgelegt werden. Danach sind die OpenAPI-Dateien um konkrete Pfade und
-`operationId`-Werte zu ergänzen.
+- [Banking-Service](openapi/banking-service.yml): Nutzer und Transaktionen
+- [Slots-Service](openapi/slots-service.yml): Spielrunden, Spielinfos und Statistiken
+
+Zum Ansehen kann der Inhalt einer Datei in https://editor.swagger.io eingefügt werden.
+
+### Ablauf einer Spielrunde
+
+1. Der Slots-Service prüft den User beim Banking-Service (`GET /user/{id}`).
+2. Der Einsatz wird abgebucht (`POST /transaction/user/{id}` mit negativem Betrag).
+3. Die Runde wird ausgewertet.
+4. Bei Gewinn wird die Auszahlung gutgeschrieben (positiver Betrag).
+5. Das Spiel wird gespeichert und als Antwort zurückgegeben.
+
+### Fehlerfälle beim Spielen
+
+| Fall | Status | Verhalten |
+|---|---|---|
+| User existiert nicht | `404` | Es wird nichts gebucht und kein Spiel gespeichert |
+| Einsatz ungültig (0, negativ, mehr als 2 Nachkommastellen) | `400` | Es wird nichts gebucht |
+| Guthaben reicht nicht aus | `400` mit `code: INSUFFICIENT_FUNDS` | Es wird nicht gespielt |
+| Banking-Service nicht erreichbar | `503` | Es wird kein Spiel gespeichert |
 
 ## OpenAPI-Dateien
 
